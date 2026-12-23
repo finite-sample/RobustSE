@@ -18,7 +18,11 @@ quickly check if your model is misspecified}
 
 \item{cluster}{: For clustered data}
 
-\item{time}{: For time series data}
+\item{time}{For a single time series with \code{full = FALSE}, supply one
+distinct, finite numeric time value per fitted row in model order. The
+diagnostic uses \code{sandwich::vcovHAC} with its default settings.
+Only the ordering matters. Gaps do not change the lag between adjacent
+observations. Cannot be combined with \code{cluster}.}
 }
 \description{
 Takes in glm output, performs GIM test, returns estimated coefficients,

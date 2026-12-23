@@ -10,7 +10,11 @@
 #' @param B : Number of new datasets to test
 #' @param B2 : Number of bootstraps for each new dataset
 #' @param cluster : For clustered data
-#' @param time : For time series data
+#' @param time For a single time series with \code{full = FALSE}, supply one
+#'   distinct, finite numeric time value per fitted row in model order. The
+#'   diagnostic uses \code{sandwich::vcovHAC} with its default settings.
+#'   Only the ordering matters. Gaps do not change the lag between adjacent
+#'   observations. Cannot be combined with \code{cluster}.
 #'
 #' @examples
 #' # estimate ols model
@@ -38,6 +42,19 @@
 #' @export
 
 GIM <- function(out, full=TRUE, B, B2, cluster = NA, time = NA){
+
+    has.time <- !is.null(time) && !(length(time) == 1L && is.na(time))
+    if (has.time) {
+        if (full)
+            stop("time is supported only with full = FALSE.", call. = FALSE)
+        if (length(cluster) >= 2L)
+            stop("Cannot combine time and cluster.", call. = FALSE)
+        if (!is.numeric(time) || !is.null(dim(time)) ||
+            length(time) != nrow(model.matrix(out)) ||
+            any(!is.finite(time)) || anyDuplicated(time) > 0L)
+            stop("Supply one distinct finite numeric time value per fitted row.",
+                 call. = FALSE)
+    }
 
     # check for glm
     if(!"glm" %in% class(out))
@@ -69,34 +86,29 @@ GIM <- function(out, full=TRUE, B, B2, cluster = NA, time = NA){
         }
     }
 
-    if(length(cluster)<2 & length(time)<2){
-        coefs <- out$coefficients
-        classic.se <- sqrt(diag(vcov(out)))
-        robust.model <- as.matrix(lmtest::coeftest(out, vcov=sandwich::vcovHC))
-        robust.se <- robust.model[,2]
-        ests <- matrix(c(coefs,classic.se,robust.se,robust.model[,3],robust.model[,4]),ncol=5)
-        rownames(ests) <- names(coefs)
-        colnames(ests) <- c("Estimate", "Std. Err.", "Robust Std. Err.","z value","Pr(>|z|)")
-        ROT <- max(robust.se/classic.se)
+    covariance <- if (has.time) {
+        sandwich::vcovHAC(out, order.by = time)
+    } else if (length(cluster) >= 2L) {
+        clust.robust(out, cluster)
+    } else {
+        sandwich::vcovHC(out)
     }
+    robust.model <- lmtest::coeftest(out, vcov. = covariance)
+    classic.se <- sqrt(diag(vcov(out)))
+    robust.se <- robust.model[, 2]
+    ests <- cbind(out$coefficients, classic.se, robust.se,
+                  robust.model[, 3], robust.model[, 4])
+    colnames(ests) <- c("Estimate", "Std. Err.", "Robust Std. Err.",
+                        "z value", "Pr(>|z|)")
+    ROT <- max(robust.se / classic.se)
 
-    if(length(cluster)>=2){
-        coefs <- out$coefficients
-        classic.se <- sqrt(diag(vcov(out)))
-        clust.vcov <- clust.robust(out, cluster)
-        robust.model <- as.matrix(lmtest::coeftest(out, vcov=clust.vcov))
-        robust.se <- robust.model[,2]
-        ests <- matrix(c(coefs,classic.se,robust.se,robust.model[,3],robust.model[,4]),ncol=5)
-        rownames(ests) <- names(coefs)
-        colnames(ests) <- c("Estimate", "Std. Err.", "Robust Std. Err.","z value","Pr(>|z|)")
-        ROT <- max(robust.se/classic.se)
-    }
-
-
-    if(exists("gim.out") == FALSE){
+    if (!full){
         if(ROT >= 1.5){
             print(paste("Max ratio of robust to classic standard errors is", round(ROT,3),sep = " "))
-            print("Rule of thumb suggests your model is misspecified, it is suggested that you run the full GIM test")
+            if (has.time)
+                print("Rule of thumb suggests your model is misspecified")
+            else
+                print("Rule of thumb suggests your model is misspecified, it is suggested that you run the full GIM test")
         }
 
         else{
